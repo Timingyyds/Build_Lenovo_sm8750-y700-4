@@ -181,8 +181,8 @@ jobs:
                 KERNEL_TIME='Thu Feb 26 02:40:50 UTC 2026'
                 ;;
               6.6.139)
-                # TODO: 填入设备 `uname -v` 的真实时间；留空则回退为构建当时的时间
-                KERNEL_TIME=''
+                # 官方 ZUXOS 2.5.10.031 boot.img 的 uname -v（2026-11-29 从官方镜像提取）
+                KERNEL_TIME='Wed Aug  5 22:41:46 UTC 2026'
                 ;;
               6.6.144)
                 # 无对应官核固件，留空 => 用构建当时的时间
@@ -821,6 +821,9 @@ jobs:
           LD_PRELOAD=$PRELOAD_LIBS stat ./Makefile
 
           export KBUILD_BUILD_TIMESTAMP="${KERNEL_TIME}"
+          # 官方 GKI/Kleaf 构建的 build number 恒为 1，uname -v 形如
+          # "#1 SMP PREEMPT <KERNEL_TIME>"；不设则输出 "# SMP PREEMPT "（无编号无时间）
+          export KBUILD_BUILD_VERSION=1
           
           #在构建内核的同时清除不必要的.NET, Android NDK, Haskell, CodeQL运行库，清理空间且不阻塞后续步骤运行
           sudo rm -rf /usr/share/dotnet &
