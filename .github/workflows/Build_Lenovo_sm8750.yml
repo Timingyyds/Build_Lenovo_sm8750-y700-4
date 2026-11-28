@@ -68,12 +68,6 @@ on:
         default: true
         type: boolean
 
-      enable_nomount:
-        description: "📂 NoMount 挂载元模块（内核内建 NOMOUNT + 附元模块 ZIP）"
-        required: false
-        default: true
-        type: boolean
-
       enable_signed:
         description: "使用AOSP密钥签名boot"
         required: false
@@ -105,7 +99,6 @@ jobs:
       ENABLE_ZW_FIX: ${{ github.event.inputs.enable_zw_fix }}
       ENABLE_ZRAM: ${{ github.event.inputs.enable_zram }}
       ENABLE_BBR: ${{ github.event.inputs.enable_bbr }}
-      ENABLE_NOMOUNT: ${{ github.event.inputs.enable_nomount }}
       ENABLE_SIGNED: ${{ github.event.inputs.enable_signed }}
       ENABLE_RELEASE: ${{ github.event.inputs.enable_release }}
     steps:
@@ -521,54 +514,6 @@ jobs:
           echo "CONFIG_BBG=y" >> ./common/arch/arm64/configs/gki_defconfig
           sed -i '/^config LSM$/,/^help$/{ /^[[:space:]]*default/ { /baseband_guard/! s/lockdown/lockdown,baseband_guard/ } }' ./common/security/Kconfig
 
-      - name: 📂 Integrate NoMount into kernel (集成 NoMount 内核子系统)
-        if: ${{ env.ENABLE_NOMOUNT == 'true' }}
-        run: |
-          set -euo pipefail
-          NOMOUNT_TAG="v2.3.1"
-          cd kernel_workspace
-          echo "==> 拉取 NoMount 内核源码 ($NOMOUNT_TAG)..."
-          rm -rf NoMount-src
-          git clone --depth 1 --branch "$NOMOUNT_TAG" https://github.com/maxsteeel/nomount.git NoMount-src
-          test -f NoMount-src/kernel/src/nomount.c || { echo "::error::NoMount 源码缺失"; exit 1; }
-          # 直接拷贝到内核树（不用 setup.sh 的 symlink 方案，避免内核树里留 .git 目录）
-          mkdir -p common/fs/nomount
-          cp -f NoMount-src/kernel/src/nomount.c NoMount-src/kernel/src/nomount.h \
-                NoMount-src/kernel/src/Kconfig  NoMount-src/kernel/src/Makefile common/fs/nomount/
-          grep -q 'fs/nomount/Kconfig' common/fs/Kconfig || printf '\nsource "fs/nomount/Kconfig"\n' >> common/fs/Kconfig
-          grep -q 'nomount' common/fs/Makefile || printf '\nobj-$(CONFIG_NOMOUNT) += nomount/\n' >> common/fs/Makefile
-          echo "CONFIG_NOMOUNT=y" >> common/arch/arm64/configs/gki_defconfig
-          echo "✓ NoMount 已内建进内核（CONFIG_NOMOUNT=y），启动后由元模块 ZIP 的 nm 工具直接接管"
-
-      - name: 📥 Download NoMount metamodule zip (下载 NoMount 元模块 ZIP)
-        if: ${{ env.ENABLE_NOMOUNT == 'true' }}
-        id: nomount_zip
-        run: |
-          mkdir -p nomount_module
-          TAG=$(curl -fsSL --retry 3 https://api.github.com/repos/maxsteeel/nomount/releases/latest \
-                | jq -r '.tag_name // empty' 2>/dev/null || true)
-          URL=""
-          if [ -n "$TAG" ]; then
-            URL=$(curl -fsSL --retry 3 "https://api.github.com/repos/maxsteeel/nomount/releases/tags/$TAG" \
-                  | jq -r '[.assets[] | select(.name | test("\\.zip$"))] | .[0].browser_download_url // empty' 2>/dev/null || true)
-          fi
-          if [ -z "$URL" ]; then
-            TAG="v2.3.1"
-            URL="https://github.com/maxsteeel/nomount/releases/download/v2.3.1/NoMount-v2.3.1-release-785.zip"
-            echo "::warning::GitHub API 未取到资源，回退到固定版本 $TAG"
-          fi
-          echo "下载: $URL"
-          curl -fL --retry 3 --retry-delay 5 "$URL" -o nomount_module/NoMount-metamodule.zip
-          ls -lh nomount_module/
-          echo "tag=$TAG" >> $GITHUB_OUTPUT
-
-      - name: 📤 Upload NoMount metamodule (上传 NoMount 元模块)
-        if: ${{ env.ENABLE_NOMOUNT == 'true' }}
-        uses: actions/upload-artifact@v5
-        with:
-          name: NoMount_Metamodule_${{ steps.nomount_zip.outputs.tag }}
-          path: nomount_module/NoMount-metamodule.zip
-
       - name: 📥 Download official Manager APK (下载官方 CI 版 Manager APK)
         id: apk
         if: ${{ env.ENABLE_KSU_APK == 'true' }}
@@ -931,7 +876,6 @@ jobs:
           [ -f "$IMAGE" ] && cp "$IMAGE" "$STAGE/Image-${KERNEL_VERSION}-KSU${KSUVER}"
           [ -f "$BOOT" ]  && cp "$BOOT"  "$STAGE/boot-${KERNEL_VERSION}-KSU${KSUVER}-signed.img"
           for f in manager_apk/*.apk; do [ -f "$f" ] && cp "$f" "$STAGE/"; done
-          [ -f nomount_module/NoMount-metamodule.zip ] && cp nomount_module/NoMount-metamodule.zip "$STAGE/"
           if [ -z "$(ls -A "$STAGE")" ]; then
             echo "::error::没有可发布的产物"
             exit 1
@@ -957,7 +901,6 @@ jobs:
             echo "- Unicode 修复：${ENABLE_ZW_FIX} / 签名 boot：${ENABLE_SIGNED}"
             echo "- ZRAM 增强：${ENABLE_ZRAM}（默认 zstd，可用 lzo-rle/lz4/lz4hc）"
             echo "- BBR 网络增强：${ENABLE_BBR}（默认 bbr + fq）"
-            echo "- NoMount：${ENABLE_NOMOUNT}（内核内建，ZIP 随附）"
             echo
             echo "> 首次刷入若提示「数据可能已损坏」，通常是 f2fs 格式不兼容，需清除数据；刷回原 boot 可保留数据。"
           } > release_notes.md
