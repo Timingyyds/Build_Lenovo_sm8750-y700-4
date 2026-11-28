@@ -159,8 +159,8 @@ jobs:
                 DEFAULT_SUFFIX='-android15-8-g5d4cdf2ffe45-ab16023396-4k'
                 ;;
               "6.6.144")
-                # 无对应官核固件，保留标准 -4k 页大小后缀；可用 custom_kernel_suffix 覆盖
-                DEFAULT_SUFFIX='-4k'
+                # 版本号对外显示为官方 6.6.139 串（伪装记录见下方 "Set Kernel name" 步骤注释）
+                DEFAULT_SUFFIX='-android15-8-g5d4cdf2ffe45-ab16023396-4k'
                 ;;
             esac
             echo "DEFAULT_SUFFIX=$DEFAULT_SUFFIX" >> $GITHUB_ENV
@@ -718,6 +718,22 @@ jobs:
           #Remove check_defconfig
           sudo sed -i 's/check_defconfig//' ./common/build.config.gki
 
+      # ─────────────────────────────────────────────────────────────────────────
+      # 版本号伪装记录 · 2026-11-29 · 应设备所有者要求临时启用
+      #
+      # 范围：仅 6.6.144 这一档。
+      # 做法：把 Makefile 的 SUBLEVEL 由 144 改写为 139，并把 CONFIG_LOCALVERSION
+      #       设为官方 6.6.139 的完整后缀，使 `uname -r` / `/proc/version` 输出为
+      #       6.6.139-android15-8-g5d4cdf2ffe45-ab16023396-4k，与官方 6.6.139 完全一致。
+      # 实际：跑的是 6.6.144 的代码，只是版本串被改写。上层读到的版本号不可信。
+      #
+      # 本记录只存在于 workflow 文件与 README，不会写入内核树、不会出现在
+      # /proc/version 或任何内核字符串里。
+      #
+      # 还原真实版本（两步）：
+      #   1. 上面 DEFAULT_SUFFIX 的 "6.6.144" 分支改回 '-4k'
+      #   2. 删掉本步骤里的 SUBLEVEL 改写块
+      # ─────────────────────────────────────────────────────────────────────────
       - name: 🔧 Set Kernel name (写入内核名称)
         run: |
           cd kernel_workspace
@@ -725,6 +741,10 @@ jobs:
           ESCAPED_SUFFIX=$(printf '%s\n' "$DEFAULT_SUFFIX" | sed 's:[\/&]:\\&:g')
           sudo sed -i "s/-4k/$ESCAPED_SUFFIX/g" ./common/arch/arm64/configs/gki_defconfig
           sed -i 's/${scm_version}//' ./common/scripts/setlocalversion
+          if [ "${{ env.KERNEL_VERSION }}" = "6.6.144" ]; then
+            sed -i 's/^SUBLEVEL = 144$/SUBLEVEL = 139/' ./common/Makefile
+            echo "版本串对齐结果: $(grep -m1 '^SUBLEVEL' ./common/Makefile)"
+          fi
 
       - name: 📥 Start build timer (构建计时开始)
         run: 

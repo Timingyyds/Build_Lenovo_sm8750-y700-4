@@ -65,7 +65,10 @@ The source URL is routed by `os_patch_level`: `2026-11` pulls from this repo, ev
 **About `6.6.144`**: this is the current top of the `android15-6.6` branch (upstream Linux LTS is at 6.6.163, but AOSP only merges up to 144). The KMI is identical to 6.6.139, so vendor modules work unchanged. Differences:
 
 - No prebuilt source tarball; each build pulls ~238 MB directly from `android.googlesource.com` (1–2 min slower)
-- No matching official firmware, so the kernel name keeps only `-4k` and `uname -v` is the build time; use `custom_kernel_suffix` / `custom_kernel_time` to override
+- **Version string is disguised (since 2026-11-29)**: there is no matching official firmware, so to keep the reported version consistent with the official one, the build rewrites `SUBLEVEL` from `144` to `139` and `uname -r` reports
+  `6.6.139-android15-8-g5d4cdf2ffe45-ab16023396-4k`, identical to official 6.6.139. **The code is still 6.6.144** — the reported version must not be trusted.
+- To restore the real version: change the `6.6.144` branch of `DEFAULT_SUFFIX` back to `'-4k'` and delete the `SUBLEVEL` rewrite in the `Set Kernel name` step (see the comment block above that step)
+- `uname -v` is the build time; override with `custom_kernel_suffix` / `custom_kernel_time`
 - The signing skeleton still reuses `TB322_ZUXOS_2.5.10.018` (AVB params belong to the device, not the kernel version)
 
 ---

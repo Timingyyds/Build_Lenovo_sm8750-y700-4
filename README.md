@@ -65,7 +65,10 @@
 **关于 `6.6.144`**：这是 `android15-6.6` 分支当前最高版本（上游 Linux LTS 已到 6.6.163，AOSP 只合并到 144）。KMI 与 6.6.139 完全一致，vendor 模块可直接用。差异：
 
 - 没有预打包源码，每次构建从 `android.googlesource.com` 直拉（约 238MB，慢 1~2 分钟）
-- 没有对应官核固件，内核名默认只保留 `-4k`，`uname -v` 用构建时间；需要自定义就用 `custom_kernel_suffix` / `custom_kernel_time`
+- **版本号伪装（2026-11-29 起）**：没有对应官核固件，为让上层看到的版本号与官方一致，构建时把 Makefile 的 `SUBLEVEL` 由 `144` 改写为 `139`，`uname -r` 输出为
+  `6.6.139-android15-8-g5d4cdf2ffe45-ab16023396-4k`，与官方 6.6.139 完全一致。**实际跑的仍是 6.6.144 代码**，读到的版本号不可信。
+- 还原真实版本：把 workflow 里 `DEFAULT_SUFFIX` 的 `6.6.144` 分支改回 `'-4k'`，并删掉 `Set Kernel name` 步骤里的 `SUBLEVEL` 改写块（详见该步骤上方的注释记录）
+- `uname -v` 用构建时间；需要自定义就用 `custom_kernel_suffix` / `custom_kernel_time`
 - 签名骨架仍复用 `TB322_ZUXOS_2.5.10.018`（AVB 参数跟设备走，跟内核版本无关）
 
 ---
