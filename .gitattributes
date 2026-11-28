@@ -1,0 +1,8 @@
+# 统一使用 LF，避免在 Windows 上 checkout/commit 时被转成 CRLF
+# 补丁文件必须保持原样（部分补丁结尾无换行，任何转换都会导致 patch 失败）
+* text=auto eol=lf
+*.patch -text
+*.sh text eol=lf
+*.yml text eol=lf
+*.py text eol=lf
+*.md text eol=lf

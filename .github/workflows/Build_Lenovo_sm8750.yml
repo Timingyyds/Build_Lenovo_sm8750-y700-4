@@ -1,0 +1,840 @@
+name: Build_Lenovo_sm8750
+permissions:
+  contents: read
+  actions: write
+on:
+  workflow_dispatch:
+    inputs:
+      kernel_version:
+        description: "📝请选择要编译的版本（仅在不勾选上方选项时生效）"
+        required: false
+        type: choice
+        options:
+          - '6.6.89'
+          - '6.6.102'
+          - '6.6.118'
+          - '6.6.139'
+        default: '6.6.89'
+        
+      custom_kernel_suffix:
+        description: "✏️ 自定义内核名称 (留空默认官核名称)"
+        required: false
+        default: ''
+      
+      custom_kernel_time:
+        description: "⏰ 自定义构建时间 (留空默认官核时间)"
+        required: false
+        default: ''
+
+      enable_bbg:
+        description: "开启BBG基带守护"
+        required: false
+        default: true
+        type: boolean
+
+      enable_Adios:
+        description: "启用ADIOS IO调度器支持"
+        required: true
+        default: true
+        type: boolean
+
+      enable_susfs:
+        description: "🕶 启用 SUSFS (v2.4.0，含内核侧补丁)"
+        required: false
+        default: true
+        type: boolean
+
+      enable_ksu_apk:
+        description: "📦 附带 BakaSU Manager APK（取自官方 CI 最新产物，非自建）"
+        required: false
+        default: true
+        type: boolean
+
+      enable_zw_fix:
+        description: "应用Unicode零宽绕过修复补丁(CVE-2024-43093/CVE-2024-50089)"
+        required: false
+        default: true
+        type: boolean
+
+      enable_signed:
+        description: "使用AOSP密钥签名boot"
+        required: false
+        default: true
+        type: boolean
+
+      enable_release:
+        description: "📢 将构建产物发布到 GitHub Releases"
+        required: false
+        default: false
+        type: boolean
+
+jobs:
+  build:
+    name: Build_${{ github.event.inputs.kernel_version }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: write
+    env:
+      FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+      KERNEL_VERSION: ${{ github.event.inputs.kernel_version }}
+      CUSTOM_KERNEL_SUFFIX: ${{ github.event.inputs.custom_kernel_suffix }}
+      CUSTOM_KERNEL_TIME: ${{ github.event.inputs.custom_kernel_time }}
+      ENABLE_ADIOS: ${{ github.event.inputs.enable_Adios }}
+      ENABLE_BBG: ${{ github.event.inputs.enable_bbg }}
+      ENABLE_SUSFS: ${{ github.event.inputs.enable_susfs }}
+      ENABLE_KSU_APK: ${{ github.event.inputs.enable_ksu_apk }}
+      ENABLE_ZW_FIX: ${{ github.event.inputs.enable_zw_fix }}
+      ENABLE_SIGNED: ${{ github.event.inputs.enable_signed }}
+      ENABLE_RELEASE: ${{ github.event.inputs.enable_release }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - name: ⚙️ Set Kernel version config(设置对应内核版本配置文件)
+        run: |
+          echo "KERNEL_TIME=${{ env.CUSTOM_KERNEL_TIME }}" >> $GITHUB_ENV
+          case "${{ env.KERNEL_VERSION }}" in
+            "6.6.89")
+              echo "os_patch_level=2025-06" >> $GITHUB_ENV
+              echo "releases=ColorOS_16_400_OPD_Boot" >> $GITHUB_ENV
+              ;;
+            "6.6.102")
+              echo "os_patch_level=2025-10" >> $GITHUB_ENV
+              echo "releases=TB322FC_1.5.10.096" >> $GITHUB_ENV
+              ;;
+            "6.6.118")
+              echo "os_patch_level=2026-01" >> $GITHUB_ENV
+              echo "releases=TB322_ZUXOS_1.5.10.183" >> $GITHUB_ENV
+              ;;
+            "6.6.139")
+              echo "os_patch_level=2026-11" >> $GITHUB_ENV
+              echo "releases=TB322_ZUXOS_2.5.10.018" >> $GITHUB_ENV
+              ;;
+          esac
+           if [ -z "${{ env.CUSTOM_KERNEL_SUFFIX }}" ]; then
+            case "${{ env.KERNEL_VERSION }}" in
+              "6.6.89")
+                DEFAULT_SUFFIX='-android15-8-g14220ae4ce65-ab13680582-4k'
+                ;;
+              "6.6.102")
+                DEFAULT_SUFFIX='-android15-8-g06bc416365ef-ab14559830-4k'
+                ;;
+              "6.6.118")
+                DEFAULT_SUFFIX='-android15-8-g350f378eb496-ab14943902-4k'
+                ;;
+              "6.6.139")
+                DEFAULT_SUFFIX='-android15-8-g5d4cdf2ffe45-ab16023396-4k'
+                ;;
+            esac
+            echo "DEFAULT_SUFFIX=$DEFAULT_SUFFIX" >> $GITHUB_ENV
+            echo "使用原官核名称：$DEFAULT_SUFFIX"
+          else
+            echo "使用自定义名称: ${{ env.CUSTOM_KERNEL_SUFFIX }}"
+            echo "DEFAULT_SUFFIX=${{ env.CUSTOM_KERNEL_SUFFIX }}" >> $GITHUB_ENV
+          fi
+          if [ -z "${{ env.CUSTOM_KERNEL_TIME }}" ]; then
+            case "${{ env.KERNEL_VERSION }}" in
+              6.6.89)
+                KERNEL_TIME='Mon Jun 23 07:30:57 UTC 2025'
+                ;;
+              6.6.102)
+                KERNEL_TIME='Tue Dec 9 15:43:22 UTC 2025'
+                ;;
+              6.6.118)
+                KERNEL_TIME='Thu Feb 26 02:40:50 UTC 2026'
+                ;;
+              6.6.139)
+                # TODO: 填入设备 `uname -v` 的真实时间；留空则回退为构建当时的时间
+                KERNEL_TIME=''
+                ;;
+            esac
+            echo "KERNEL_TIME=$KERNEL_TIME" >> $GITHUB_ENV
+            echo "使用官核时间：$KERNEL_TIME"
+          else
+            echo "使用自定义构建时间: ${{ env.CUSTOM_KERNEL_TIME }}"
+            echo "KERNEL_TIME=${{ env.CUSTOM_KERNEL_TIME }}" >> $GITHUB_ENV
+          fi
+
+      - name: 🛠 Install dependencies and Initialize repo and sync （安装环境依赖+初始化源码仓库及工具链）
+        run: |
+          rm -rf kernel_workspace
+          mkdir kernel_workspace
+          cd kernel_workspace
+          
+          sudo apt-mark hold firefox &&
+          sudo apt-mark hold libc-bin &&
+          sudo apt purge man-db &&
+          sudo rm -rf /var/lib/man-db/auto-update &&
+          sudo apt update &&
+          sudo apt-get install -y --no-install-recommends binutils python-is-python3 libssl-dev libelf-dev dos2unix p7zip-full zstd &
+          wget https://github.com/cctv18/oppo_oplus_realme_sm8750/raw/refs/heads/main/lib/ccache-x86-64 -O ccache &&
+          sudo cp -f ./ccache /usr/bin/ccache &&
+          sudo chmod +x /usr/bin/ccache &&
+          rm -f ./ccache &
+          echo "正在克隆源码仓库..."
+          # 旧版本(6.6.89~6.6.118)的预打包源码在上游 common release；新版本(6.6.139+)需自行打包并上传到本仓库的 common release
+          SRC_REPO="qdykernel/Build_Lenovo_sm8750"
+          if [ "${{ env.os_patch_level }}" = "2026-11" ]; then
+            SRC_REPO="${{ github.repository }}"
+          fi
+          echo "源码来源: https://github.com/${SRC_REPO}/releases/download/common/${{ env.os_patch_level }}.tar.gz"
+          aria2c -s16 -x16 -k1M "https://github.com/${SRC_REPO}/releases/download/common/${{ env.os_patch_level }}.tar.gz" -o common.tar.gz && \
+          mkdir -p common && \
+          tar -xzf common.tar.gz -C common && \
+          rm -f common.tar.gz &
+
+          echo "正在克隆llvm-clang18工具链..." &&
+          mkdir -p clang18 &&
+          aria2c -s16 -x16 -k1M https://github.com/cctv18/oneplus_sm8650_toolchain/releases/download/LLVM-Clang18-r510928/clang-r510928.zip -o clang.zip &&
+          unzip -q clang.zip -d clang18 &&
+          rm -rf clang.zip &
+          
+          echo "正在克隆构建工具..." &&
+          aria2c -s16 -x16 -k1M https://github.com/cctv18/oneplus_sm8650_toolchain/releases/download/LLVM-Clang18-r510928/build-tools.zip -o build-tools.zip &&
+          unzip -q build-tools.zip &&
+          rm -rf build-tools.zip &
+          
+          wait
+          echo "所有源码及llvm-Clang18工具链初始化完成！"
+          echo "正在去除 ABI 保护 & 去除 dirty 后缀..."
+          rm common/android/abi_gki_protected_exports_* || true
+          # if [[ "${{ env.KERNEL_VERSION }}" != "6.6.102" ]]; then
+            for f in common/scripts/setlocalversion; do
+              sed -i 's/ -dirty//g' "$f"
+              sed -i '$i res=$(echo "$res" | sed '\''s/-dirty//g'\'')' "$f"
+            done
+          # fi
+
+      - name: 🛠 Set ccache DIR(配置ccache目录)
+        run: |
+          echo "CCACHE_DIR=$HOME/.ccache_${{ env.KERNEL_VERSION }}" >> $GITHUB_ENV
+          echo "CCACHE_MAXSIZE=10G" >> $GITHUB_ENV
+          CACHE_VARIANT=""
+          echo "CACHE_VARIANT=$CACHE_VARIANT" >> $GITHUB_ENV
+          echo "当前构建内核：${{ env.KERNEL_VERSION }}，缓存变体：${CACHE_VARIANT:-(无)}"
+          echo "当前磁盘空间："
+          df -h
+
+      - name: 📥 Restore ccache (载入当前机型的ccache缓存)
+        id: ccache-restore
+        uses: actions/cache/restore@v5
+        with:
+          path: ${{ env.CCACHE_DIR }}
+          key: ccache-${{ env.KERNEL_VERSION }}${{ env.CACHE_VARIANT }}-latest
+          restore-keys: |
+            ccache-${{ env.KERNEL_VERSION }}${{ env.CACHE_VARIANT }}-
+            ccache-${{ env.KERNEL_VERSION }}-
+
+      - name: 🔎 Find public ccache in releases (查找公共缓存)
+        id: public-ccache
+        if: ${{ steps.ccache-restore.outputs.cache-matched-key == '' }}
+        uses: actions/github-script@v8
+        env:
+          PUBLIC_CACHE_REPO: ${{ vars.PUBLIC_CACHE_REPO }}
+          PUBLIC_CACHE_TAG: ${{ vars.PUBLIC_CACHE_TAG }}
+          KERNEL_VERSION: ${{ env.KERNEL_VERSION }}
+          CACHE_VARIANT: ${{ env.CACHE_VARIANT }}
+        with:
+          script: |
+            const repoName = process.env.PUBLIC_CACHE_REPO || 'showdo/Public_Ccache';
+            const releaseTag = process.env.PUBLIC_CACHE_TAG || 'exported-ccaches';
+            const [owner, repo] = repoName.split('/');
+            const deviceName = process.env.KERNEL_VERSION;
+            const cacheVariant = process.env.CACHE_VARIANT || '';
+            let selected = null;
+
+            const escape_regex = (value) => value.replace(/[.*+?^${}()|[\\]\\]/g, '\\$&');
+            // 优先精确匹配带变体的资产，其次匹配不带变体的
+            const variantExactName = `ccache-${deviceName}${cacheVariant}.tar.zst`;
+            const plainExactName = `ccache-${deviceName}.tar.zst`;
+            // 有变体时仅匹配变体缓存，不降级到非变体（不同变体的缓存无法互相命中）
+            const priorityAssets = cacheVariant ? [variantExactName] : [plainExactName];
+            const legacyAssetPattern = new RegExp(`^ccache-(.+-)?${escape_regex(deviceName)}(-[0-9]+)?\\.tar\\.zst$`);
+
+            core.info(`当前仓库无匹配 ccache，开始按机型查找公共缓存：${deviceName}`);
+            core.info(`缓存变体：${cacheVariant || '(无)'}`);
+            core.info(`缓存来源仓库：${owner}/${repo}`);
+            core.info(`缓存来源标签：${releaseTag}`);
+            core.info(`优先匹配公共缓存文件：${priorityAssets.join(', ')}`);
+
+            let release;
+            try {
+              const response = await github.rest.repos.getReleaseByTag({
+                owner,
+                repo,
+                tag: releaseTag,
+              });
+              release = response.data;
+            } catch (error) {
+              core.info(`未找到公共缓存 release: ${releaseTag}`);
+              return;
+            }
+
+            for (const asset of release.assets || []) {
+              const priorityIndex = priorityAssets.indexOf(asset.name);
+              const isExactMatch = priorityIndex !== -1;
+              const isLegacyMatch = legacyAssetPattern.test(asset.name);
+              if (isExactMatch || isLegacyMatch) {
+                const shouldReplace =
+                  !selected ||
+                  (isExactMatch && (!selected.exact || priorityIndex < (selected.priority ?? 99))) ||
+                  (isExactMatch && !selected.exact) ||
+                  (!isExactMatch && !selected.exact && new Date(asset.updated_at) > new Date(selected.updated_at));
+
+                if (shouldReplace) {
+                  selected = {
+                    name: asset.name,
+                    updated_at: asset.updated_at,
+                    tag: release.tag_name,
+                    repo: `${owner}/${repo}`,
+                    exact: isExactMatch,
+                    priority: isExactMatch ? priorityIndex : 99,
+                  };
+                }
+              }
+            }
+
+            if (!selected) {
+              core.info('未找到可用的公共 ccache 资产，将使用空缓存继续构建');
+              return;
+            }
+
+            core.info(`找到公共缓存：${selected.name} (${selected.repo}@${selected.tag})`);
+            core.setOutput('asset-name', selected.name);
+            core.setOutput('release-tag', selected.tag);
+            core.setOutput('source-repo', selected.repo);
+
+      - name: 📦 Restore public ccache from releases (恢复公共缓存)
+        if: ${{ steps.ccache-restore.outputs.cache-matched-key == '' && steps.public-ccache.outputs.asset-name != '' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PUBLIC_CACHE_REPO: ${{ steps.public-ccache.outputs.source-repo }}
+          PUBLIC_CACHE_TAG: ${{ steps.public-ccache.outputs.release-tag }}
+          PUBLIC_CACHE_ASSET: ${{ steps.public-ccache.outputs.asset-name }}
+        run: |
+          set -euo pipefail
+          echo "当前仓库无匹配缓存，开始下载公共缓存：$PUBLIC_CACHE_ASSET"
+          rm -f "$PUBLIC_CACHE_ASSET"
+          rm -rf "$CCACHE_DIR"
+          gh release download "$PUBLIC_CACHE_TAG" --repo "$PUBLIC_CACHE_REPO" --pattern "$PUBLIC_CACHE_ASSET" --dir .
+          TEMP_EXTRACT_DIR="$(mktemp -d)"
+          tar --use-compress-program=unzstd -xf "$PUBLIC_CACHE_ASSET" -C "$TEMP_EXTRACT_DIR"
+          EXTRACTED_CCACHE_DIR="$(find "$TEMP_EXTRACT_DIR" -maxdepth 1 -mindepth 1 -type d -name '.ccache_*' | head -n 1)"
+          if [ -z "$EXTRACTED_CCACHE_DIR" ]; then
+            echo "::error::公共缓存解压后未找到 .ccache_* 目录"
+            exit 1
+          fi
+
+          mkdir -p "$CCACHE_DIR"
+          shopt -s dotglob nullglob
+          mv "$EXTRACTED_CCACHE_DIR"/* "$CCACHE_DIR"/
+          shopt -u dotglob nullglob
+          rm -rf "$TEMP_EXTRACT_DIR"
+          test -d "$CCACHE_DIR"
+          ls -lah "$CCACHE_DIR" | head -n 20
+          echo "PUBLIC_CCACHE_USED=true" >> "$GITHUB_ENV"
+          echo "公共缓存恢复完成：$CCACHE_DIR"
+      
+      - name: 📥 Init ccache (初始化配置ccache)
+        run: |
+          # 设置ccache环境变量
+          export CCACHE_COMPILERCHECK="none"
+          export CCACHE_BASEDIR="${{ github.workspace }}"
+          export CCACHE_NOHASHDIR="true"
+          export CCACHE_NOHARDLINK="true"
+          export CCACHE_DIR="${{ env.CCACHE_DIR }}"
+          export CCACHE_MAXSIZE="${{ env.CCACHE_MAXSIZE }}"
+          
+          # 确保ccache目录存在
+          mkdir -p "$CCACHE_DIR"
+          
+          # 每次运行都重新配置缓存大小
+          echo "配置ccache缓存大小为: $CCACHE_MAXSIZE"
+          ccache -M "$CCACHE_MAXSIZE"
+          ccache -o compression=true
+          
+          # 显示初始缓存状态
+          echo "ccache初始状态:"
+          ccache -s
+          
+          # 如果缓存恢复命中，显示详细信息
+          if [ -n "${{ steps.ccache-restore.outputs.cache-matched-key }}" ]; then
+            echo "ccache缓存命中详情: ${{ steps.ccache-restore.outputs.cache-matched-key }}"
+            ccache -sv
+          elif [ "${PUBLIC_CCACHE_USED:-false}" = 'true' ]; then
+            echo "已恢复公共 ccache，当前缓存详情:"
+            ccache -sv
+          else
+            echo "未命中仓库缓存，也未找到公共缓存，将从空缓存开始构建"
+          fi
+
+      - name: 🔧 Add adios_ioscheduler (添加 adios_ioscheduler)
+        working-directory: kernel_workspace/common
+        run: |
+          echo "开始添加 ADIOS I/O 调度器支持..."
+          PATCH_FILE="${GITHUB_WORKSPACE}/patch/adios_ioscheduler.patch"
+          if [ ! -f "$PATCH_FILE" ]; then
+            echo "::error::未找到 ADIOS I/O 调度器补丁文件"
+            exit 1
+          fi
+          if [ -f "block/adios.c" ]; then
+            echo "✓ ADIOS I/O 调度器文件已存在，跳过应用补丁"
+          else
+            cp "$PATCH_FILE" ./adios_ioscheduler.patch
+            echo "正在应用 ADIOS I/O 调度器补丁..."
+            if patch -p1 --ignore-whitespace -F 3 < adios_ioscheduler.patch 2>&1 | tee /tmp/adios_patch.log; then
+              echo "✓ ADIOS I/O 调度器补丁应用成功"
+            else
+              echo "::warning::ADIOS 补丁应用出现问题"
+              if grep -q "malformed patch" /tmp/adios_patch.log; then
+                patch -p1 --force --ignore-whitespace < adios_ioscheduler.patch || true
+              fi
+            fi
+            rm -f adios_ioscheduler.patch
+          fi
+          if ! grep -q "CONFIG_MQ_IOSCHED_ADIOS" arch/arm64/configs/gki_defconfig; then
+            echo "CONFIG_MQ_IOSCHED_ADIOS=y" >> arch/arm64/configs/gki_defconfig
+            echo "CONFIG_MQ_IOSCHED_DEFAULT_ADIOS=y" >> arch/arm64/configs/gki_defconfig
+            echo "✓ 已启用 ADIOS I/O 调度器支持"
+          fi
+          echo "✓ ADIOS I/O 调度器支持配置完成"
+          
+      - name: ⚙️ apply lz4 lz4 1.10.0 & zstd 1.5.7 Patch (应用lz4 1.10.0 & zstd 1.5.7补丁)
+        run: |
+          echo "正在添加lz4 1.10.0 & zstd 1.5.7补丁…"
+          cd kernel_workspace
+          git clone https://github.com/cctv18/oppo_oplus_realme_sm8750.git
+          cp ./oppo_oplus_realme_sm8750/zram_patch/001-lz4.patch ./common/
+          cp ./oppo_oplus_realme_sm8750/zram_patch/lz4armv8.S ./common/lib
+          cp ./oppo_oplus_realme_sm8750/zram_patch/002-zstd.patch ./common/
+          cd ./common
+          git apply -p1 < 001-lz4.patch || true
+          patch -p1 < 002-zstd.patch || true
+          
+      - name: 🔧 Apply SUSFS v2.4.0 (应用 SUSFS 内核补丁)
+        if: ${{ env.ENABLE_SUSFS == 'true' }}
+        run: |
+          echo "正在应用 SUSFS v2.4.0 (simonpunk/susfs4ksu @ f98f08223bbf, 分支 gki-android15-6.6)…"
+          cd kernel_workspace/common
+          SUSFS_BASE="https://gitlab.com/simonpunk/susfs4ksu/-/raw/f98f08223bbf/kernel_patches"
+          # 补丁本体只含既有文件的 hook, 新增的 susfs.c / susfs.h / susfs_def.h 需单独落盘
+          curl -fLSs "$SUSFS_BASE/50_add_susfs_in_gki-android15-6.6.patch" -o /tmp/susfs.patch
+          curl -fLSs "$SUSFS_BASE/fs/susfs.c" -o fs/susfs.c
+          curl -fLSs "$SUSFS_BASE/include/linux/susfs.h" -o include/linux/susfs.h
+          curl -fLSs "$SUSFS_BASE/include/linux/susfs_def.h" -o include/linux/susfs_def.h
+          echo "补丁体积: $(wc -c < /tmp/susfs.patch) 字节"
+          grep -m1 'SUSFS_VERSION' include/linux/susfs.h
+          # 先 dry-run, 避免半途 reject 把内核树搞脏
+          if ! patch -p1 --dry-run --forward < /tmp/susfs.patch > /tmp/susfs_dryrun.log 2>&1; then
+            echo "::error::SUSFS 补丁与当前内核树不匹配, 构建中止"
+            grep -E "FAILED|Hunk|rej" /tmp/susfs_dryrun.log | tail -30
+            exit 1
+          fi
+          patch -p1 --forward < /tmp/susfs.patch
+          echo "SUSFS 补丁应用完成"
+
+      - name: 🛠 Set Baseband-guard (配置BBG基带守护)
+        if: ${{ env.ENABLE_BBG == 'true' }}
+        run: |
+          echo "正在启用启用内核级基带保护支持…"
+          cd kernel_workspace
+          wget -O- https://github.com/vc-teahouse/Baseband-guard/raw/main/setup.sh | bash
+          echo "CONFIG_BBG=y" >> ./common/arch/arm64/configs/gki_defconfig
+          sed -i '/^config LSM$/,/^help$/{ /^[[:space:]]*default/ { /baseband_guard/! s/lockdown/lockdown,baseband_guard/ } }' ./common/security/Kconfig
+
+      - name: 📥 Download official Manager APK (下载官方 CI 版 Manager APK)
+        id: apk
+        if: ${{ env.ENABLE_KSU_APK == 'true' }}
+        run: |
+          echo "正在下载 BakaSU 官方 CI 构建的 Manager APK…"
+          mkdir -p manager_apk
+          URL="https://nightly.link/Baka-SU/BakaSU/workflows/build-manager/main/Manager-release.zip"
+          if ! curl -fLSs --retry 3 --retry-delay 5 "$URL" -o manager_apk/release.zip; then
+            echo "::warning::官方 CI 产物下载失败，本次跳过 Manager APK（内核仍会正常构建）: $URL"
+            echo "可手动下载核对: https://nightly.link/Baka-SU/BakaSU/workflows/build-manager/main"
+            echo "MANAGER_VER=" >> $GITHUB_ENV
+            echo "ver=" >> $GITHUB_OUTPUT
+            exit 0
+          fi
+          unzip -o -q manager_apk/release.zip -d manager_apk
+          rm -f manager_apk/release.zip
+          # 本机型只需 arm64-v8a，顺带保留 universal 备用
+          find manager_apk -maxdepth 1 -name '*.apk' ! -name '*arm64-v8a*' ! -name '*universal*' -delete
+          APK_VER=$(basename "$(ls manager_apk/*arm64-v8a*.apk 2>/dev/null | head -1)" | sed -E 's/.*_([0-9]+)-arm64.*/\1/')
+          echo "MANAGER_VER=$APK_VER" >> $GITHUB_ENV
+          echo "ver=$APK_VER" >> $GITHUB_OUTPUT
+          echo "--- 下载到的 APK ---"
+          ls -lh manager_apk/*.apk
+          echo "官方 CI 管理器版本号: $APK_VER"
+
+      - name: 📤 Upload Manager APK (上传 Manager APK)
+        if: ${{ steps.apk.outputs.ver != '' }}
+        uses: actions/upload-artifact@v5
+        with:
+          name: BakaSU_Manager_${{ steps.apk.outputs.ver }}
+          path: manager_apk/*.apk
+         
+      - name: ⚙️ Set KSU (设置KSU内核源并对齐版本)
+        run: |
+          cd kernel_workspace
+          echo "正在配置 KSU（上游 BakaSU）..."
+          # 上游已于 2026-06-06 (faac3098) 移除 KPM，本项目不再保留 KPM 支持。
+          curl -LSs "https://raw.githubusercontent.com/Baka-SU/BakaSU/refs/heads/main/kernel/setup.sh" | bash -s main
+          cd ./KernelSU
+          # 若已取到官方 CI 的 Manager 版本号，就把内核侧 KSU 源码对齐到该版本对应的提交，
+          # 官方版本号 = 30000 + rev-count + 700，故目标提交在 rev-list --reverse 中排第 (VER-30700) 个
+          if [ -n "${MANAGER_VER:-}" ]; then
+            IDX=$((MANAGER_VER - 30700))
+            TARGET=$(git rev-list --reverse HEAD | sed -n "${IDX}p")
+            if [ -n "$TARGET" ]; then
+              git checkout -q "$TARGET"
+              echo "已对齐官方 CI 版本 $MANAGER_VER -> commit $TARGET (rev-count $IDX)"
+            else
+              echo "::warning::未找到版本 $MANAGER_VER 对应的提交，继续使用 main"
+            fi
+          else
+            echo "未附带 Manager APK，内核 KSU 源码使用 main 最新"
+          fi
+          KSU_VERSION=$(expr $(git rev-list --count HEAD) + 30700 2>/dev/null || echo 114514)
+          echo "版本校验: 内核 KSUVER=$KSU_VERSION / 管理器 MANAGER_VER=${MANAGER_VER:-未启用}"
+          if [ -n "${MANAGER_VER:-}" ] && [ "$KSU_VERSION" != "$MANAGER_VER" ]; then
+            echo "::warning::内核 $KSU_VERSION 与管理器 $MANAGER_VER 版本仍不一致"
+          fi
+          echo "KSUVER=$KSU_VERSION" >> $GITHUB_ENV
+          echo "ksuver=$KSU_VERSION" >> $GITHUB_OUTPUT
+
+      - name: 🔧 Apply Unicode zero-width bypass fix (应用Unicode零宽绕过修复补丁)
+        if: ${{ env.ENABLE_ZW_FIX == 'true' }}
+        working-directory: kernel_workspace/common
+        run: |
+          echo "==> 开始应用 Unicode 零宽绕过修复补丁 (CVE-2024-43093 / CVE-2024-50089)..."
+          PATCH_DIR="${GITHUB_WORKSPACE}/patch"
+          mkdir -p "$PATCH_DIR"
+          # 若补丁不在仓库 patch/ 目录，则自动从上游 ITxiao6666/Unicode_bypass_Fix 下载
+          ensure_zw_patch() {
+            local name="$1" url="$2"
+            if [ ! -f "${PATCH_DIR}/${name}" ]; then
+              echo "  [$name] 未在仓库中找到，正在从上游下载..."
+              if ! curl -fL --retry 3 -o "${PATCH_DIR}/${name}" "$url"; then
+                echo "::error::[$name] 下载失败: $url"
+                exit 1
+              fi
+            fi
+          }
+          ensure_zw_patch "unicode_bypass_fix_5.10-6.12.patch" "https://raw.githubusercontent.com/ITxiao6666/Unicode_bypass_Fix/main/unicode-bypass_fix_5.10-6.12%E9%80%9A%E7%94%A8.patch"
+          ensure_zw_patch "unicode_bypass_fix2.patch" "https://raw.githubusercontent.com/ITxiao6666/Unicode_bypass_Fix/main/unicode_bypass_fix2.patch"
+          for ZW_PATCH in "unicode_bypass_fix_5.10-6.12.patch" "unicode_bypass_fix2.patch"; do
+            ZW_PATCH_PATH="${PATCH_DIR}/${ZW_PATCH}"
+            echo "  应用: $ZW_PATCH"
+            dos2unix "$ZW_PATCH_PATH"
+            if patch -p1 --forward --ignore-whitespace < "$ZW_PATCH_PATH" > /tmp/zw_patch.log 2>&1; then
+              echo "  ✓ $ZW_PATCH 应用成功"
+            else
+              if grep -q "Reversed (or previously applied) patch detected" /tmp/zw_patch.log; then
+                echo "  ✓ $ZW_PATCH 已应用过，跳过"
+              else
+                echo "  ::warning::$ZW_PATCH 应用失败，可能已应用或上下文不匹配，详见 /tmp/zw_patch.log"
+                tail -n 20 /tmp/zw_patch.log || true
+              fi
+            fi
+          done
+          echo "==> Unicode 零宽绕过修复补丁处理完成"
+
+      - name: 🔧 Set gki_defconfig (设置编译配置)
+        run: |
+          cd kernel_workspace
+          DEFCONFIG="./common/arch/arm64/configs/gki_defconfig"
+
+          # ==================== KSU 配置 ====================
+          echo "CONFIG_KSU=y" >> "$DEFCONFIG"
+
+          if [ "${{ env.ENABLE_SUSFS }}" = "true" ]; then
+            # SUSFS 使用 Inline Hook, 与 Tracepoint Hook 同属 Kconfig choice, 必须显式关掉后者
+            echo "# CONFIG_KSU_TRACEPOINT_HOOK is not set" >> "$DEFCONFIG"
+            echo "CONFIG_KSU_SUSFS=y" >> "$DEFCONFIG"
+            for susfs_opt in SUS_PATH SUS_MOUNT SUS_KSTAT SPOOF_UNAME \
+                              HIDE_KSU_SUSFS_SYMBOLS SPOOF_CMDLINE_OR_BOOTCONFIG \
+                              OPEN_REDIRECT SUS_MAP; do
+              echo "CONFIG_KSU_SUSFS_${susfs_opt}=y" >> "$DEFCONFIG"
+            done
+          fi
+
+          echo 'CONFIG_KSU_FULL_NAME_FORMAT="%TAG_NAME%-%COMMIT_SHA%"' >> "$DEFCONFIG"
+
+          echo "CONFIG_TMPFS_XATTR=y" >> ./common/arch/arm64/configs/gki_defconfig
+          echo "CONFIG_TMPFS_POSIX_ACL=y" >> ./common/arch/arm64/configs/gki_defconfig
+
+          echo "CONFIG_CC_OPTIMIZE_FOR_PERFORMANCE=y" >> ./common/arch/arm64/configs/gki_defconfig
+          
+          #Remove check_defconfig
+          sudo sed -i 's/check_defconfig//' ./common/build.config.gki
+
+      - name: 🔧 Set Kernel name (写入内核名称)
+        run: |
+          cd kernel_workspace
+          echo "自定义后缀: $DEFAULT_SUFFIX"
+          ESCAPED_SUFFIX=$(printf '%s\n' "$DEFAULT_SUFFIX" | sed 's:[\/&]:\\&:g')
+          sudo sed -i "s/-4k/$ESCAPED_SUFFIX/g" ./common/arch/arm64/configs/gki_defconfig
+          sed -i 's/${scm_version}//' ./common/scripts/setlocalversion
+
+      - name: 📥 Start build timer (构建计时开始)
+        run: 
+          echo "BUILD_START=$(date +%s)" >> $GITHUB_ENV
+
+      - name: 🔨 Build Kernel (构建内核)
+        run: |
+          WORKDIR="$(pwd)"
+          export PATH="/usr/lib/ccache:$PATH"
+          export PATH="$WORKDIR/kernel_workspace/clang18/bin:$PATH"
+          export PATH="$WORKDIR/kernel_workspace/build-tools/bin:$PATH"
+          CLANG_DIR="$WORKDIR/kernel_workspace/clang18/bin"
+          CLANG_VERSION="$($CLANG_DIR/clang --version | head -n 1)"
+          LLD_VERSION="$($CLANG_DIR/ld.lld --version | head -n 1)"
+          echo "编译器信息:"
+          echo "Clang版本: $CLANG_VERSION"
+          echo "LLD版本: $LLD_VERSION"
+          pahole_version=$(pahole --version 2>/dev/null | head -n1); [ -z "$pahole_version" ] && echo "pahole版本：未安装" || echo "pahole版本：$pahole_version"
+          
+          export CCACHE_LOGFILE="${{ github.workspace }}/kernel_workspace/ccache.log"
+          export CCACHE_COMPILERCHECK="none"
+          export CCACHE_BASEDIR="${{ github.workspace }}"
+          export CCACHE_NOHASHDIR="true"
+          export CCACHE_NOHARDLINK="true"
+          export CCACHE_DIR="${{ env.CCACHE_DIR }}"
+          export CCACHE_MAXSIZE="3G"
+          export CCACHE_IS_KERNEL_COMPILING="true"
+          echo "sloppiness = file_stat_matches,include_file_ctime,include_file_mtime,pch_defines,file_macro,time_macros" >> "$CCACHE_DIR/ccache.conf"
+          
+          cd kernel_workspace/common
+          # 修复: ubuntu-latest 已滚动到 Ubuntu 26.04, 新版 glibc 头文件下 strchr() 会保留 const 限定,
+          # 而内核 tools/lib/bpf/Makefile 里硬编码了 `override CFLAGS += -Werror -Wall`,
+          # 导致 libbpf.c:11255 的 next_path = strchr(s, ':') 报
+          # -Werror,-Wincompatible-pointer-types-discards-qualifiers 而中断构建。
+          # KCFLAGS+=-Wno-error 只作用于内核本体, 对宿主机工具无效, 故统一移除 tools/ 下的 -Werror。
+          grep -rl -- '-Werror' tools/ | xargs -r sed -i 's/-Werror//g'
+          echo "已移除 tools/ 下宿主机工具的 -Werror"
+          wget https://github.com/cctv18/oppo_oplus_realme_sm8750/raw/refs/heads/main/lib/libfakestat.so
+          wget https://github.com/cctv18/oppo_oplus_realme_sm8750/raw/refs/heads/main/lib/libfaketimeMT.so
+          chmod 777 ./*.so
+          export FAKESTAT="2025-05-25 12:00:00"
+          export FAKETIME="@2025-05-25 13:00:00"
+          echo "FAKESTAT=$FAKESTAT" >> $GITHUB_ENV
+          echo "FAKETIME=$FAKETIME" >> $GITHUB_ENV
+          SO_DIR=$(pwd)
+          export PRELOAD_LIBS="$SO_DIR/libfakestat.so $SO_DIR/libfaketimeMT.so"
+          #创建 CC (编译器) 包装器
+          echo '#!/bin/bash' > cc-wrapper
+          echo 'export LD_PRELOAD="'$PRELOAD_LIBS'"' >> cc-wrapper
+          echo 'export FAKESTAT="'$FAKESTAT'"' >> cc-wrapper
+          echo 'export FAKETIME="'$FAKETIME'"' >> cc-wrapper
+          echo 'ccache clang "$@"' >> cc-wrapper
+          #创建 LD (链接器) 包装器
+          echo '#!/bin/bash' > ld-wrapper
+          echo 'export LD_PRELOAD="'$PRELOAD_LIBS'"' >> ld-wrapper
+          echo 'export FAKESTAT="'$FAKESTAT'"' >> ld-wrapper
+          echo 'export FAKETIME="'$FAKETIME'"' >> ld-wrapper
+          echo 'ld.lld "$@"' >> ld-wrapper
+          
+          # 测试时间劫持测试是否正常工作
+          echo "--- [Wrapper Test] 正在创建通用的时间劫持测试脚本 ---"
+          echo '#!/bin/bash' > test-wrapper.sh
+          echo 'export LD_PRELOAD="'$PRELOAD_LIBS'"' >> test-wrapper.sh
+          echo 'export FAKESTAT="'$FAKESTAT'"' >> test-wrapper.sh
+          echo 'export FAKETIME="'$FAKETIME'"' >> test-wrapper.sh
+          echo 'echo ">>> Wrapper 内部环境检查完毕."' >> test-wrapper.sh
+          echo 'exec "$@"' >> test-wrapper.sh # 执行所有传入的参数
+          chmod +x test-wrapper.sh
+          echo "--- [Wrapper Test] 正在测试 (date) 命令 ---"
+          ./test-wrapper.sh date
+          echo "--- [Wrapper Test] 正在测试 (stat) 命令 ---"
+          ./test-wrapper.sh stat ./Makefile
+          echo "--- [Wrapper Test] 测试完毕 ---"
+          chmod +x cc-wrapper ld-wrapper
+          echo "--- 编译前环境时间: $(LD_PRELOAD=$PRELOAD_LIBS date) ---"
+          echo "--- 编译前环境文件时间戳: ---"
+          LD_PRELOAD=$PRELOAD_LIBS stat ./Makefile
+
+          export KBUILD_BUILD_TIMESTAMP="${KERNEL_TIME}"
+          
+          #在构建内核的同时清除不必要的.NET, Android NDK, Haskell, CodeQL运行库，清理空间且不阻塞后续步骤运行
+          sudo rm -rf /usr/share/dotnet &
+          sudo rm -rf /usr/local/lib/android &
+          sudo rm -rf /opt/ghc &
+          sudo rm -rf /opt/hostedtoolcache/CodeQL &
+          make -j$(nproc --all) LLVM=1 ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- CC="ccache clang" LD="ld.lld" HOSTLD=ld.lld O=out KCFLAGS+=-O2 KCFLAGS+=-Wno-error gki_defconfig &&
+          make -j$(nproc --all) LLVM=1 ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- CC="$(pwd)/cc-wrapper" LD="$(pwd)/ld-wrapper" HOSTLD=ld.lld O=out KCFLAGS+=-O2 KCFLAGS+=-Wno-error Image
+          
+          # 编译后时间劫持二次校验
+          echo "--- 编译后环境时间: $(LD_PRELOAD=$PRELOAD_LIBS date) ---"
+          echo "--- 编译后环境文件时间戳: ---"
+          LD_PRELOAD=$PRELOAD_LIBS stat ./Makefile
+          echo "内核编译完成！"
+          echo "ccache状态："
+          ccache -s
+          echo "编译后空间:"
+          df -h
+
+      - name: 🕒 Calculate build time (计算构建时间)
+        run: |
+          END=$(date +%s)
+          TIME=$((END - BUILD_START))
+          echo "BUILD_TIME=$TIME" >> $GITHUB_ENV
+          echo "Build time: $TIME seconds"
+
+      - name: 📥 Save ccache if needed (构建时间较长或首次落地本地缓存时保存)
+        if: ${{ env.BUILD_TIME > 480 || steps.ccache-restore.outputs.cache-matched-key == '' }}
+        uses: actions/cache/save@v5
+        with:
+          path: ${{ env.CCACHE_DIR }}
+          key: ccache-${{ env.KERNEL_VERSION }}${{ env.CACHE_VARIANT }}-${{ github.run_id }}
+
+      - name: 🧹 Clean old ccache (清理旧缓存)
+        if: env.BUILD_TIME > 480
+        uses: actions/github-script@v8
+        env:
+          PREFIX: ccache-${{ env.KERNEL_VERSION }}${{ env.CACHE_VARIANT }}-
+          CURRENT_KEY: ccache-${{ env.KERNEL_VERSION }}${{ env.CACHE_VARIANT }}-${{ github.run_id }}
+        with:
+          script: |
+            const { owner, repo } = context.repo;
+            const prefix = process.env.PREFIX;
+            const currentKey = process.env.CURRENT_KEY;
+            let page = 1;
+            let deleted = 0;
+
+            core.info('构建时间超过8分钟，已保存ccache缓存');
+            core.info(`正在清理旧缓存，匹配前缀: ${prefix}`);
+
+            while (true) {
+              const response = await github.rest.actions.getActionsCacheList({
+                owner,
+                repo,
+                per_page: 100,
+                page,
+              });
+
+              const caches = response.data.actions_caches || [];
+              if (caches.length === 0) {
+                break;
+              }
+
+              for (const cache of caches) {
+                if (cache.key.startsWith(prefix) && cache.key !== currentKey) {
+                  core.info(`Deleting cache: ${cache.key} (ID: ${cache.id})`);
+                  await github.rest.actions.deleteActionsCacheById({
+                    owner,
+                    repo,
+                    cache_id: cache.id,
+                  });
+                  deleted++;
+                }
+              }
+
+              if (caches.length < 100) {
+                break;
+              }
+              page++;
+            }
+
+            core.info(`旧缓存清理完成，共删除 ${deleted} 个缓存`);
+
+      - name: 📦 ReName Image  (修改镜像名)
+        run: |
+          cd kernel_workspace/common/out/arch/arm64/boot
+          cp ./Image "./kernel"
+
+      - name: 📤 Upload Image (上传 Image)
+        uses: actions/upload-artifact@v5
+        with:
+         name: kernel_image_${{ env.KERNEL_VERSION }}
+         path: kernel_workspace/common/out/arch/arm64/boot/kernel
+
+      - name: 📦 Sign boot using AOSP test key (使用AOSP测试密钥签名boot)
+        if: ${{ env.ENABLE_SIGNED == 'true' }}
+        run: |
+          cd kernel_workspace
+          if ! aria2c -s16 -x16 -k1M "https://github.com/showdo/AOSP-Testkey-BootSigner/archive/refs/heads/main.tar.gz" -o boot_avb_tool.tar.gz; then
+            echo "::warning::签名工具下载失败，跳过签名"
+            exit 0
+          fi
+          mkdir -p boot_avb_tool
+          tar -xzf boot_avb_tool.tar.gz -C boot_avb_tool
+          rm -f boot_avb_tool.tar.gz
+          cd boot_avb_tool/AOSP-Testkey-BootSigner-main
+          # 骨架必须是带 AVB footer 的完整分区镜像；签名参数全部从 footer 继承
+          BOOT_LOCAL="https://github.com/${{ github.repository }}/releases/download/${{ env.releases }}/boot.img"
+          BOOT_UPSTREAM="https://github.com/showdo/AOSP-Testkey-BootSigner/releases/download/${{ env.releases }}/boot.img"
+          if ! curl -fL -o skeleton.img "$BOOT_LOCAL"; then
+            echo "::warning::本仓库没有 ${{ env.releases }} 的 boot.img 骨架，回退上游签名工具仓库"
+            if ! curl -fL -o skeleton.img "$BOOT_UPSTREAM"; then
+              echo "::warning::未找到 ${{ env.releases }} 对应的官方 boot.img，跳过签名"
+              echo "::warning::可自行用 APatch / magiskboot 将 Image 打入设备 boot.img"
+              exit 0
+            fi
+          fi
+          if ! python3 "${GITHUB_WORKSPACE}/scripts/sign_boot.py" \
+               skeleton.img \
+               ../../common/out/arch/arm64/boot/Image \
+               boot.img \
+               tools/avbtool.py \
+               tools/pem/testkey_rsa4096.pem; then
+            echo "::warning::boot 签名失败，跳过签名"
+            exit 0
+          fi
+          rm -f skeleton.img
+
+      - name: 📤 Upload Signed boot (上传已签名的 boot)
+        if: ${{ env.ENABLE_SIGNED == 'true' }}
+        continue-on-error: true
+        uses: actions/upload-artifact@v5
+        with:
+         name: Boot_${{ env.KSUVER }}_${{ env.KERNEL_VERSION }}_ReSukiSU_AOSP_Signed
+         path: kernel_workspace/boot_avb_tool/AOSP-Testkey-BootSigner-main/boot.img
+
+      - name: 📢 Publish to Releases (发布到 GitHub Releases)
+        if: ${{ env.ENABLE_RELEASE == 'true' }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          echo "正在整理发布产物…"
+          STAGE=release_assets
+          rm -rf "$STAGE" && mkdir -p "$STAGE"
+          IMAGE="kernel_workspace/common/out/arch/arm64/boot/kernel"
+          BOOT="kernel_workspace/boot_avb_tool/AOSP-Testkey-BootSigner-main/boot.img"
+          [ -f "$IMAGE" ] && cp "$IMAGE" "$STAGE/Image-${KERNEL_VERSION}-KSU${KSUVER}"
+          [ -f "$BOOT" ]  && cp "$BOOT"  "$STAGE/boot-${KERNEL_VERSION}-KSU${KSUVER}-signed.img"
+          for f in manager_apk/*.apk; do [ -f "$f" ] && cp "$f" "$STAGE/"; done
+          if [ -z "$(ls -A "$STAGE")" ]; then
+            echo "::error::没有可发布的产物"
+            exit 1
+          fi
+          ls -lh "$STAGE"
+
+          TAG="KSU${KSUVER}-${KERNEL_VERSION}-${GITHUB_RUN_NUMBER}"
+          {
+            echo "## 构建信息"
+            echo
+            echo "| 项目 | 值 |"
+            echo "| --- | --- |"
+            echo "| 内核版本 | ${KERNEL_VERSION}（${os_patch_level}） |"
+            echo "| KSU | BakaSU ${KSUVER} |"
+            echo "| 提交 | \`${GITHUB_SHA:0:9}\` |"
+            echo "| 构建时间 | $(date -u '+%Y-%m-%d %H:%M UTC') |"
+            echo
+            echo "## 功能开关"
+            echo
+            echo "- SUSFS：${ENABLE_SUSFS}"
+            echo "- Manager APK：${ENABLE_KSU_APK}${MANAGER_VER:+（${MANAGER_VER}）}"
+            echo "- ADIOS：${ENABLE_ADIOS} / BBG：${ENABLE_BBG}"
+            echo "- Unicode 修复：${ENABLE_ZW_FIX} / 签名 boot：${ENABLE_SIGNED}"
+            echo
+            echo "> 首次刷入若提示「数据可能已损坏」，通常是 f2fs 格式不兼容，需清除数据；刷回原 boot 可保留数据。"
+          } > release_notes.md
+
+          # 重复运行时先清掉同名 Release，保证幂等
+          gh release delete "$TAG" --yes --cleanup-tag >/dev/null 2>&1 || true
+          gh release create "$TAG" "$STAGE"/* \
+            --title "Kernel ${KERNEL_VERSION} · BakaSU ${KSUVER}" \
+            --notes-file release_notes.md \
+            --target "${GITHUB_SHA}"
