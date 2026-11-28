@@ -14,6 +14,7 @@ on:
           - '6.6.102'
           - '6.6.118'
           - '6.6.139'
+          - '6.6.144'
         default: '6.6.89'
         
       custom_kernel_suffix:
@@ -119,18 +120,28 @@ jobs:
             "6.6.89")
               echo "os_patch_level=2025-06" >> $GITHUB_ENV
               echo "releases=ColorOS_16_400_OPD_Boot" >> $GITHUB_ENV
+              echo "src_asset=2025-06.tar.gz" >> $GITHUB_ENV
               ;;
             "6.6.102")
               echo "os_patch_level=2025-10" >> $GITHUB_ENV
               echo "releases=TB322FC_1.5.10.096" >> $GITHUB_ENV
+              echo "src_asset=2025-10.tar.gz" >> $GITHUB_ENV
               ;;
             "6.6.118")
               echo "os_patch_level=2026-01" >> $GITHUB_ENV
               echo "releases=TB322_ZUXOS_1.5.10.183" >> $GITHUB_ENV
+              echo "src_asset=2026-01.tar.gz" >> $GITHUB_ENV
               ;;
             "6.6.139")
               echo "os_patch_level=2026-11" >> $GITHUB_ENV
               echo "releases=TB322_ZUXOS_2.5.10.018" >> $GITHUB_ENV
+              echo "src_asset=2026-11.tar.gz" >> $GITHUB_ENV
+              ;;
+            "6.6.144")
+              # 本仓库没有 144 的预打包，src_asset 留空 => 直接走 AOSP 归档
+              echo "os_patch_level=2026-11" >> $GITHUB_ENV
+              echo "releases=TB322_ZUXOS_2.5.10.018" >> $GITHUB_ENV
+              echo "src_asset=" >> $GITHUB_ENV
               ;;
           esac
            if [ -z "${{ env.CUSTOM_KERNEL_SUFFIX }}" ]; then
@@ -146,6 +157,10 @@ jobs:
                 ;;
               "6.6.139")
                 DEFAULT_SUFFIX='-android15-8-g5d4cdf2ffe45-ab16023396-4k'
+                ;;
+              "6.6.144")
+                # 无对应官核固件，保留标准 -4k 页大小后缀；可用 custom_kernel_suffix 覆盖
+                DEFAULT_SUFFIX='-4k'
                 ;;
             esac
             echo "DEFAULT_SUFFIX=$DEFAULT_SUFFIX" >> $GITHUB_ENV
@@ -167,6 +182,10 @@ jobs:
                 ;;
               6.6.139)
                 # TODO: 填入设备 `uname -v` 的真实时间；留空则回退为构建当时的时间
+                KERNEL_TIME=''
+                ;;
+              6.6.144)
+                # 无对应官核固件，留空 => 用构建当时的时间
                 KERNEL_TIME=''
                 ;;
             esac
@@ -200,15 +219,18 @@ jobs:
           if [ "${{ env.os_patch_level }}" = "2026-11" ]; then
             SRC_REPO="${{ github.repository }}"
           fi
-          SRC_URL="https://github.com/${SRC_REPO}/releases/download/common/${{ env.os_patch_level }}.tar.gz"
+          SRC_URL=""
+          if [ -n "${{ env.src_asset }}" ]; then
+            SRC_URL="https://github.com/${SRC_REPO}/releases/download/common/${{ env.src_asset }}"
+          fi
           GKI_TAG="android15-${{ env.KERNEL_VERSION }}_r00"
           GKI_URL="https://android.googlesource.com/kernel/common/+archive/refs/tags/${GKI_TAG}.tar.gz"
           (
             mkdir -p common
-            if aria2c -s16 -x16 -k1M "$SRC_URL" -o common.tar.gz; then
+            if [ -n "$SRC_URL" ] && aria2c -s16 -x16 -k1M "$SRC_URL" -o common.tar.gz; then
               echo "源码来源: release $SRC_URL"
             else
-              echo "::warning::release 源码包不可用，回退 AOSP 官方归档 ($GKI_TAG)"
+              echo "::warning::无可用预打包，回退 AOSP 官方归档 ($GKI_TAG)"
               rm -f common.tar.gz
               curl -L --fail --retry 3 --retry-delay 5 -o common.tar.gz "$GKI_URL" || exit 1
               echo "源码来源: $GKI_URL"

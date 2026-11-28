@@ -56,10 +56,17 @@
 | 6.6.102 | TB322FC_1.5.10.096 | `2025-10` | 上游 `common` release |
 | 6.6.118 | TB322_ZUXOS_1.5.10.183 | `2026-01` | 上游 `common` release |
 | 6.6.139 | TB322_ZUXOS_2.5.10.018 | `2026-11` | 本仓库 `common` release |
+| 6.6.144 | 无（AOSP 当前最新 GKI，联想无对应固件） | `2026-11` | AOSP `+archive` 直拉 |
 
-源码地址按 `os_patch_level` 自动分流：`2026-11` 拉本仓库，其余拉上游 `qdykernel/Build_Lenovo_sm8750`。
+源码地址按 `src_asset` 自动分流：有预打包走 release，没有就直接从 `android.googlesource.com` 拉归档。
 
 > 上游维护者已于 2026-11 停止更新，`6.6.139` 及之后的版本需自行维护源码包。
+
+**关于 `6.6.144`**：这是 `android15-6.6` 分支当前最高版本（上游 Linux LTS 已到 6.6.163，AOSP 只合并到 144）。KMI 与 6.6.139 完全一致，vendor 模块可直接用。差异：
+
+- 没有预打包源码，每次构建从 `android.googlesource.com` 直拉（约 238MB，慢 1~2 分钟）
+- 没有对应官核固件，内核名默认只保留 `-4k`，`uname -v` 用构建时间；需要自定义就用 `custom_kernel_suffix` / `custom_kernel_time`
+- 签名骨架仍复用 `TB322_ZUXOS_2.5.10.018`（AVB 参数跟设备走，跟内核版本无关）
 
 ---
 
@@ -69,7 +76,7 @@
 
 在工作流运行时，您可以配置以下参数：
 
-- **kernel_version**: 选择要编译的内核版本（`6.6.89` / `6.6.102` / `6.6.118` / `6.6.139`）
+- **kernel_version**: 选择要编译的内核版本（`6.6.89` / `6.6.102` / `6.6.118` / `6.6.139` / `6.6.144`）
 - **custom_kernel_suffix**: 自定义内核名称后缀（留空则使用对应官核的 `uname -r` 后缀）
 - **custom_kernel_time**: 自定义内核编译时间（留空则使用对应官核的时间戳）
 - **enable_bbg**: 是否集成 BBG 基带守护（默认关闭）

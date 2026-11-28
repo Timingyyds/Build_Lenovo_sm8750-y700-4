@@ -56,10 +56,17 @@ Click the **Fork** button in the upper right corner of the repository to copy th
 | 6.6.102 | TB322FC_1.5.10.096 | `2025-10` | upstream `common` release |
 | 6.6.118 | TB322_ZUXOS_1.5.10.183 | `2026-01` | upstream `common` release |
 | 6.6.139 | TB322_ZUXOS_2.5.10.018 | `2026-11` | this repo's `common` release |
+| 6.6.144 | None (latest AOSP GKI; no matching Lenovo firmware) | `2026-11` | pulled from AOSP `+archive` |
 
 The source URL is routed by `os_patch_level`: `2026-11` pulls from this repo, everything else from upstream `qdykernel/Build_Lenovo_sm8750`.
 
 > The upstream maintainer stopped updating in Nov 2026. Versions from `6.6.139` onward must be maintained locally.
+
+**About `6.6.144`**: this is the current top of the `android15-6.6` branch (upstream Linux LTS is at 6.6.163, but AOSP only merges up to 144). The KMI is identical to 6.6.139, so vendor modules work unchanged. Differences:
+
+- No prebuilt source tarball; each build pulls ~238 MB directly from `android.googlesource.com` (1–2 min slower)
+- No matching official firmware, so the kernel name keeps only `-4k` and `uname -v` is the build time; use `custom_kernel_suffix` / `custom_kernel_time` to override
+- The signing skeleton still reuses `TB322_ZUXOS_2.5.10.018` (AVB params belong to the device, not the kernel version)
 
 ---
 
@@ -69,7 +76,7 @@ The source URL is routed by `os_patch_level`: `2026-11` pulls from this repo, ev
 
 During workflow execution, you can configure the following parameters:
 
-- **kernel_version**: Kernel version to compile (`6.6.89` / `6.6.102` / `6.6.118` / `6.6.139`)
+- **kernel_version**: Kernel version to compile (`6.6.89` / `6.6.102` / `6.6.118` / `6.6.139` / `6.6.144`)
 - **custom_kernel_suffix**: Custom kernel name suffix (leave empty to use the official `uname -r` suffix)
 - **custom_kernel_time**: Custom kernel build timestamp (leave empty to use the official timestamp)
 - **enable_bbg**: Integrate the BBG baseband guard (off by default)
