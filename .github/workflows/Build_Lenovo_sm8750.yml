@@ -193,17 +193,28 @@ jobs:
           sudo cp -f ./ccache /usr/bin/ccache &&
           sudo chmod +x /usr/bin/ccache &&
           rm -f ./ccache &
-          echo "正在克隆源码仓库..."
-          # 旧版本(6.6.89~6.6.118)的预打包源码在上游 common release；新版本(6.6.139+)需自行打包并上传到本仓库的 common release
+          echo "正在获取源码仓库..."
+          # 优先用预打包 release（快）；release 资产缺失/被删时回退到 AOSP 官方 +archive 接口，
+          # 避免因为一个 200MB 资产被删就整条流水线挂掉。
           SRC_REPO="qdykernel/Build_Lenovo_sm8750"
           if [ "${{ env.os_patch_level }}" = "2026-11" ]; then
             SRC_REPO="${{ github.repository }}"
           fi
-          echo "源码来源: https://github.com/${SRC_REPO}/releases/download/common/${{ env.os_patch_level }}.tar.gz"
-          aria2c -s16 -x16 -k1M "https://github.com/${SRC_REPO}/releases/download/common/${{ env.os_patch_level }}.tar.gz" -o common.tar.gz && \
-          mkdir -p common && \
-          tar -xzf common.tar.gz -C common && \
-          rm -f common.tar.gz &
+          SRC_URL="https://github.com/${SRC_REPO}/releases/download/common/${{ env.os_patch_level }}.tar.gz"
+          GKI_TAG="android15-${{ env.KERNEL_VERSION }}_r00"
+          GKI_URL="https://android.googlesource.com/kernel/common/+archive/refs/tags/${GKI_TAG}.tar.gz"
+          (
+            mkdir -p common
+            if aria2c -s16 -x16 -k1M "$SRC_URL" -o common.tar.gz; then
+              echo "源码来源: release $SRC_URL"
+            else
+              echo "::warning::release 源码包不可用，回退 AOSP 官方归档 ($GKI_TAG)"
+              rm -f common.tar.gz
+              curl -L --fail --retry 3 --retry-delay 5 -o common.tar.gz "$GKI_URL" || exit 1
+              echo "源码来源: $GKI_URL"
+            fi
+            tar -xzf common.tar.gz -C common && rm -f common.tar.gz
+          ) &
 
           echo "正在克隆llvm-clang18工具链..." &&
           mkdir -p clang18 &&
@@ -217,6 +228,11 @@ jobs:
           rm -rf build-tools.zip &
           
           wait
+          # wait 无参数恒返回 0，后台下载/解压失败不会暴露，这里显式校验
+          if [ ! -f common/Makefile ]; then
+            echo "::error::内核源码解压失败：common/Makefile 不存在"
+            exit 1
+          fi
           echo "所有源码及llvm-Clang18工具链初始化完成！"
           echo "正在去除 ABI 保护 & 去除 dirty 后缀..."
           rm common/android/abi_gki_protected_exports_* || true
