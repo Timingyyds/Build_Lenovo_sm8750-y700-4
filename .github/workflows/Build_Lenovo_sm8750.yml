@@ -56,6 +56,24 @@ on:
         default: true
         type: boolean
 
+      enable_zram:
+        description: "🗜 ZRAM 增强（多压缩流 + lz4hc 后端 + 默认 zstd）"
+        required: false
+        default: true
+        type: boolean
+
+      enable_bbr:
+        description: "🌐 BBR 网络增强（默认拥塞控制 bbr + 默认队列 fq）"
+        required: false
+        default: true
+        type: boolean
+
+      enable_nomount:
+        description: "📂 NoMount 挂载元模块（内核内建 NOMOUNT + 附元模块 ZIP）"
+        required: false
+        default: true
+        type: boolean
+
       enable_signed:
         description: "使用AOSP密钥签名boot"
         required: false
@@ -85,6 +103,9 @@ jobs:
       ENABLE_SUSFS: ${{ github.event.inputs.enable_susfs }}
       ENABLE_KSU_APK: ${{ github.event.inputs.enable_ksu_apk }}
       ENABLE_ZW_FIX: ${{ github.event.inputs.enable_zw_fix }}
+      ENABLE_ZRAM: ${{ github.event.inputs.enable_zram }}
+      ENABLE_BBR: ${{ github.event.inputs.enable_bbr }}
+      ENABLE_NOMOUNT: ${{ github.event.inputs.enable_nomount }}
       ENABLE_SIGNED: ${{ github.event.inputs.enable_signed }}
       ENABLE_RELEASE: ${{ github.event.inputs.enable_release }}
     steps:
@@ -400,18 +421,59 @@ jobs:
           fi
           echo "✓ ADIOS I/O 调度器支持配置完成"
           
-      - name: ⚙️ apply lz4 lz4 1.10.0 & zstd 1.5.7 Patch (应用lz4 1.10.0 & zstd 1.5.7补丁)
+      - name: 🗜 ZRAM enhancement (ZRAM 增强：多压缩流 + lz4hc + 默认 zstd)
+        if: ${{ env.ENABLE_ZRAM == 'true' }}
+        working-directory: kernel_workspace/common
         run: |
-          echo "正在添加lz4 1.10.0 & zstd 1.5.7补丁…"
-          cd kernel_workspace
-          git clone https://github.com/cctv18/oppo_oplus_realme_sm8750.git
-          cp ./oppo_oplus_realme_sm8750/zram_patch/001-lz4.patch ./common/
-          cp ./oppo_oplus_realme_sm8750/zram_patch/lz4armv8.S ./common/lib
-          cp ./oppo_oplus_realme_sm8750/zram_patch/002-zstd.patch ./common/
-          cd ./common
-          git apply -p1 < 001-lz4.patch || true
-          patch -p1 < 002-zstd.patch || true
-          
+          DEFCONFIG=arch/arm64/configs/gki_defconfig
+          echo "==> 配置 ZRAM 增强（多压缩流 / lz4hc 后端 / 默认 zstd）..."
+          # GKI 6.6 已自带 ZRAM=m + ZRAM_WRITEBACK + ZRAM_MULTI_COMP，
+          # 这里补齐压缩后端、空闲页重压缩与统计开关。
+          # 说明：上游 cctv18 的 001-lz4(1.10.0) / 002-zstd(1.5.7) 补丁是针对
+          # 5.15/6.1 OPPO 内核树的，GKI 6.6 上 rename 源文件(fs/f2fs/lz4armv8)不存在、
+          # zstd 上下文也整体偏移，实测无法应用，故不再盲打，改为纯配置增强。
+          add_cfg() {
+            local key="${1%%=*}"
+            if grep -q "^${key}=" "$DEFCONFIG"; then
+              echo "  = $1 (已存在，跳过)"
+              return 0
+            fi
+            echo "$1" >> "$DEFCONFIG"
+            echo "  + $1"
+          }
+          add_cfg "CONFIG_ZRAM=m"
+          add_cfg "CONFIG_ZRAM_WRITEBACK=y"
+          add_cfg "CONFIG_ZRAM_MULTI_COMP=y"
+          add_cfg "CONFIG_ZRAM_TRACK_ENTRY_ACTIME=y"
+          add_cfg "CONFIG_ZSMALLOC_STAT=y"
+          add_cfg "CONFIG_ZRAM_MEMORY_TRACKING=y"
+          add_cfg "CONFIG_CRYPTO_LZ4HC=y"
+          add_cfg "CONFIG_ZRAM_DEF_COMP_ZSTD=y"
+          echo "✓ ZRAM 增强配置完成：默认 zstd，可选 lzo-rle / lz4 / lz4hc / zstd，支持 idle 重压缩"
+
+      - name: 🌐 BBR network enhancement (BBR 网络增强)
+        if: ${{ env.ENABLE_BBR == 'true' }}
+        working-directory: kernel_workspace/common
+        run: |
+          DEFCONFIG=arch/arm64/configs/gki_defconfig
+          echo "==> 配置 BBR 拥塞控制 + fq 队列..."
+          # GKI 6.6 已编译 CONFIG_TCP_CONG_BBR / NET_SCH_FQ，但默认拥塞控制仍是 cubic、
+          # 默认 qdisc 仍是 fq_codel。这里把默认值改成 bbr + fq。
+          add_cfg() {
+            local key="${1%%=*}"
+            if grep -q "^${key}=" "$DEFCONFIG"; then
+              echo "  = $1 (已存在，跳过)"
+              return 0
+            fi
+            echo "$1" >> "$DEFCONFIG"
+            echo "  + $1"
+          }
+          add_cfg "CONFIG_TCP_CONG_BBR=y"
+          add_cfg "CONFIG_NET_SCH_FQ=y"
+          add_cfg "CONFIG_DEFAULT_BBR=y"
+          add_cfg "CONFIG_DEFAULT_FQ=y"
+          echo "✓ 默认拥塞控制 = bbr，默认 qdisc = fq"
+
       - name: 🔧 Apply SUSFS v2.4.0 (应用 SUSFS 内核补丁)
         if: ${{ env.ENABLE_SUSFS == 'true' }}
         run: |
@@ -442,6 +504,54 @@ jobs:
           wget -O- https://github.com/vc-teahouse/Baseband-guard/raw/main/setup.sh | bash
           echo "CONFIG_BBG=y" >> ./common/arch/arm64/configs/gki_defconfig
           sed -i '/^config LSM$/,/^help$/{ /^[[:space:]]*default/ { /baseband_guard/! s/lockdown/lockdown,baseband_guard/ } }' ./common/security/Kconfig
+
+      - name: 📂 Integrate NoMount into kernel (集成 NoMount 内核子系统)
+        if: ${{ env.ENABLE_NOMOUNT == 'true' }}
+        run: |
+          set -euo pipefail
+          NOMOUNT_TAG="v2.3.1"
+          cd kernel_workspace
+          echo "==> 拉取 NoMount 内核源码 ($NOMOUNT_TAG)..."
+          rm -rf NoMount-src
+          git clone --depth 1 --branch "$NOMOUNT_TAG" https://github.com/maxsteeel/nomount.git NoMount-src
+          test -f NoMount-src/kernel/src/nomount.c || { echo "::error::NoMount 源码缺失"; exit 1; }
+          # 直接拷贝到内核树（不用 setup.sh 的 symlink 方案，避免内核树里留 .git 目录）
+          mkdir -p common/fs/nomount
+          cp -f NoMount-src/kernel/src/nomount.c NoMount-src/kernel/src/nomount.h \
+                NoMount-src/kernel/src/Kconfig  NoMount-src/kernel/src/Makefile common/fs/nomount/
+          grep -q 'fs/nomount/Kconfig' common/fs/Kconfig || printf '\nsource "fs/nomount/Kconfig"\n' >> common/fs/Kconfig
+          grep -q 'nomount' common/fs/Makefile || printf '\nobj-$(CONFIG_NOMOUNT) += nomount/\n' >> common/fs/Makefile
+          echo "CONFIG_NOMOUNT=y" >> common/arch/arm64/configs/gki_defconfig
+          echo "✓ NoMount 已内建进内核（CONFIG_NOMOUNT=y），启动后由元模块 ZIP 的 nm 工具直接接管"
+
+      - name: 📥 Download NoMount metamodule zip (下载 NoMount 元模块 ZIP)
+        if: ${{ env.ENABLE_NOMOUNT == 'true' }}
+        id: nomount_zip
+        run: |
+          mkdir -p nomount_module
+          TAG=$(curl -fsSL --retry 3 https://api.github.com/repos/maxsteeel/nomount/releases/latest \
+                | jq -r '.tag_name // empty' 2>/dev/null || true)
+          URL=""
+          if [ -n "$TAG" ]; then
+            URL=$(curl -fsSL --retry 3 "https://api.github.com/repos/maxsteeel/nomount/releases/tags/$TAG" \
+                  | jq -r '[.assets[] | select(.name | test("\\.zip$"))] | .[0].browser_download_url // empty' 2>/dev/null || true)
+          fi
+          if [ -z "$URL" ]; then
+            TAG="v2.3.1"
+            URL="https://github.com/maxsteeel/nomount/releases/download/v2.3.1/NoMount-v2.3.1-release-785.zip"
+            echo "::warning::GitHub API 未取到资源，回退到固定版本 $TAG"
+          fi
+          echo "下载: $URL"
+          curl -fL --retry 3 --retry-delay 5 "$URL" -o nomount_module/NoMount-metamodule.zip
+          ls -lh nomount_module/
+          echo "tag=$TAG" >> $GITHUB_OUTPUT
+
+      - name: 📤 Upload NoMount metamodule (上传 NoMount 元模块)
+        if: ${{ env.ENABLE_NOMOUNT == 'true' }}
+        uses: actions/upload-artifact@v5
+        with:
+          name: NoMount_Metamodule_${{ steps.nomount_zip.outputs.tag }}
+          path: nomount_module/NoMount-metamodule.zip
 
       - name: 📥 Download official Manager APK (下载官方 CI 版 Manager APK)
         id: apk
@@ -805,6 +915,7 @@ jobs:
           [ -f "$IMAGE" ] && cp "$IMAGE" "$STAGE/Image-${KERNEL_VERSION}-KSU${KSUVER}"
           [ -f "$BOOT" ]  && cp "$BOOT"  "$STAGE/boot-${KERNEL_VERSION}-KSU${KSUVER}-signed.img"
           for f in manager_apk/*.apk; do [ -f "$f" ] && cp "$f" "$STAGE/"; done
+          [ -f nomount_module/NoMount-metamodule.zip ] && cp nomount_module/NoMount-metamodule.zip "$STAGE/"
           if [ -z "$(ls -A "$STAGE")" ]; then
             echo "::error::没有可发布的产物"
             exit 1
@@ -828,6 +939,9 @@ jobs:
             echo "- Manager APK：${ENABLE_KSU_APK}${MANAGER_VER:+（${MANAGER_VER}）}"
             echo "- ADIOS：${ENABLE_ADIOS} / BBG：${ENABLE_BBG}"
             echo "- Unicode 修复：${ENABLE_ZW_FIX} / 签名 boot：${ENABLE_SIGNED}"
+            echo "- ZRAM 增强：${ENABLE_ZRAM}（默认 zstd，可用 lzo-rle/lz4/lz4hc）"
+            echo "- BBR 网络增强：${ENABLE_BBR}（默认 bbr + fq）"
+            echo "- NoMount：${ENABLE_NOMOUNT}（内核内建，ZIP 随附）"
             echo
             echo "> 首次刷入若提示「数据可能已损坏」，通常是 f2fs 格式不兼容，需清除数据；刷回原 boot 可保留数据。"
           } > release_notes.md

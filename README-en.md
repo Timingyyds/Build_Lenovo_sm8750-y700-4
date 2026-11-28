@@ -6,13 +6,16 @@
 
 ## 📖 Introduction
 
-This project provides an automated kernel compilation workflow based on **GitHub Actions**, supporting **Lenovo** devices equipped with the **SM8750** platform. Through highly integrated scripts, it enables one-click compilation of GKI kernels featuring **BakaSU (formerly ReSukiSU)**, **SUSFS**, **ADIOS IOScheduler**, and other functionalities. (KPM support has been removed; the KSU kernel source always tracks upstream `main`.)
+This project provides an automated kernel compilation workflow based on **GitHub Actions**, supporting **Lenovo** devices equipped with the **SM8750** platform. Through highly integrated scripts, it enables one-click compilation of GKI kernels featuring **BakaSU (formerly ReSukiSU)**, **SUSFS**, **ADIOS IOScheduler**, **ZRAM enhancement**, **BBR network tuning**, **NoMount**, and more. (KPM support has been removed; the KSU kernel source always tracks upstream `main`.)
 
 ### ✨ Key Features
 
 - 🚀 **Fully Automated Compilation** - Based on GitHub Actions, no local environment required
 - 🔧 **BakaSU Integration** - Kernel-side and manager versions strictly aligned to avoid mismatch
 - ⚡ **Performance Optimization** - Integrated ADIOS I/O scheduler patch
+- 🗜 **ZRAM Enhancement** - Multi-compression streams + lz4hc backend + zstd default, with idle-page recompression and writeback
+- 🌐 **BBR Network Tuning** - Default congestion control switched to BBR, default qdisc to fq
+- 📂 **Built-in NoMount** - VFS-level path redirection metamodule (no mounts, no `/proc/mounts` pollution) compiled straight into the kernel
 - 💾 **ccache Caching** - Intelligent cache management, 50% speed boost for first compilation with public cache, 80% for subsequent compilations
 - 🔐 **AOSP testkey Signing** - Automatically re-signs `boot.img`; some devices flash without unlocking the bootloader
 
@@ -74,6 +77,9 @@ During workflow execution, you can configure the following parameters:
 - **enable_susfs**: Whether to enable SUSFS (on by default). Kernel-side patches come from `simonpunk/susfs4ksu` branch `gki-android15-6.6`, pinned to commit `f98f08223bbf`, version **v2.4.0**; enabling it also switches the KSU hook mode to SUSFS Inline Hook
 - **enable_ksu_apk**: Whether to bundle a BakaSU Manager APK (on by default). The APK is taken from the **upstream CI build** (`Manager-release` via `nightly.link`, no login required) and includes `arm64-v8a` and `universal`. When enabled, the workflow parses that APK's version and **checks out the kernel-side KSU source at the commit matching the same version**, so kernel and manager versions match exactly instead of each tracking `main` independently. The APK is signed with the official key, so it installs over official releases; this repo no longer builds or signs its own APK. If the download fails, the APK is skipped with a warning and the kernel still builds
 - **enable_zw_fix**: Whether to apply the Unicode zero-width bypass fix patch (CVE-2024-43093/CVE-2024-50089, enabled by default; patches auto-fetched from upstream ITxiao6666/Unicode_bypass_Fix)
+- **enable_zram**: Whether to enable the ZRAM enhancement (on by default). On top of GKI's built-in `ZRAM=m` + `ZRAM_WRITEBACK` + `ZRAM_MULTI_COMP`, it adds `CONFIG_CRYPTO_LZ4HC=y` (lz4hc backend), `CONFIG_ZRAM_DEF_COMP_ZSTD=y` (zstd by default), `CONFIG_ZRAM_TRACK_ENTRY_ACTIME=y` (prerequisite for idle-page recompression), and `CONFIG_ZSMALLOC_STAT=y` / `CONFIG_ZRAM_MEMORY_TRACKING=y` (debugfs stats). Result: `lzo-rle` / `lz4` / `lz4hc` / `zstd` are all selectable backends
+- **enable_bbr**: Whether to enable the BBR network enhancement (on by default). GKI already compiles `TCP_CONG_BBR` and `NET_SCH_FQ`, but the default congestion control is still cubic and the default qdisc is still fq_codel; this writes `CONFIG_DEFAULT_BBR=y` + `CONFIG_DEFAULT_FQ=y` so the kernel defaults to BBR + fq
+- **enable_nomount**: Whether to build NoMount in (on by default). Copies `maxsteeel/nomount`'s `kernel/src` into the kernel tree (`fs/nomount`), enables `CONFIG_NOMOUNT=y`, and ships the official metamodule ZIP alongside the build. NoMount redirects paths at the VFS layer — no mounts are created, `/proc/mounts` is untouched, real partitions are never written (works on read-only erofs too). It also supports UID isolation so banking/anti-cheat apps see the stock filesystem
 - **enable_signed**: Whether to re-sign `boot.img` with the AOSP testkey (on by default). Requires the official `boot.img` of the matching firmware as the skeleton; if missing, signing is skipped with a warning and the kernel is still produced
 - **enable_release**: Whether to publish the build to **GitHub Releases** (off by default). When enabled, a release tagged `KSU<version>-<kernel>-<run>` is created with the `Image`, the signed `boot.img`, and the Manager APK (if present); the body records the kernel version, KSU version, commit hash and feature toggles. Re-running cleans up any same-named release first, so it is idempotent
 
