@@ -159,7 +159,7 @@ jobs:
                 DEFAULT_SUFFIX='-android15-8-g5d4cdf2ffe45-ab16023396-4k'
                 ;;
               "6.6.144")
-                # 版本号对外显示为官方 6.6.139 串（伪装记录见下方 "Set Kernel name" 步骤注释）
+                # 沿用官方长格式后缀，前缀保持真实的 144（记录见下方 "Set Kernel name" 步骤注释）
                 DEFAULT_SUFFIX='-android15-8-g5d4cdf2ffe45-ab16023396-4k'
                 ;;
             esac
@@ -719,20 +719,21 @@ jobs:
           sudo sed -i 's/check_defconfig//' ./common/build.config.gki
 
       # ─────────────────────────────────────────────────────────────────────────
-      # 版本号伪装记录 · 2026-11-29 · 应设备所有者要求临时启用
+      # 版本串记录 · 2026-11-29
       #
       # 范围：仅 6.6.144 这一档。
-      # 做法：把 Makefile 的 SUBLEVEL 由 144 改写为 139，并把 CONFIG_LOCALVERSION
-      #       设为官方 6.6.139 的完整后缀，使 `uname -r` / `/proc/version` 输出为
-      #       6.6.139-android15-8-g5d4cdf2ffe45-ab16023396-4k，与官方 6.6.139 完全一致。
-      # 实际：跑的是 6.6.144 的代码，只是版本串被改写。上层读到的版本号不可信。
+      # 现状：Makefile 的 SUBLEVEL 保持 144（真实版本），CONFIG_LOCALVERSION 使用
+      #       6.6.139 官方后缀，因此 `uname -r` 输出为
+      #       6.6.144-android15-8-g5d4cdf2ffe45-ab16023396-4k
+      #       —— 前缀是真实的 144，后缀沿用官方长格式。
+      # 注意：后缀里的 g5d4cdf2ffe45 / ab16023396 是 6.6.139 那次官方构建的
+      #       commit 与 Android build ID，不是 144 的。要看真实版本请看前缀。
+      #
+      # 历史：2026-11-29 曾临时把 SUBLEVEL 也改成 139，使版本串与官方 139 完全一致；
+      #       同日晚按设备所有者要求还原为真实的 144 前缀。
       #
       # 本记录只存在于 workflow 文件与 README，不会写入内核树、不会出现在
       # /proc/version 或任何内核字符串里。
-      #
-      # 还原真实版本（两步）：
-      #   1. 上面 DEFAULT_SUFFIX 的 "6.6.144" 分支改回 '-4k'
-      #   2. 删掉本步骤里的 SUBLEVEL 改写块
       # ─────────────────────────────────────────────────────────────────────────
       - name: 🔧 Set Kernel name (写入内核名称)
         run: |
@@ -741,10 +742,6 @@ jobs:
           ESCAPED_SUFFIX=$(printf '%s\n' "$DEFAULT_SUFFIX" | sed 's:[\/&]:\\&:g')
           sudo sed -i "s/-4k/$ESCAPED_SUFFIX/g" ./common/arch/arm64/configs/gki_defconfig
           sed -i 's/${scm_version}//' ./common/scripts/setlocalversion
-          if [ "${{ env.KERNEL_VERSION }}" = "6.6.144" ]; then
-            sed -i 's/^SUBLEVEL = 144$/SUBLEVEL = 139/' ./common/Makefile
-            echo "版本串对齐结果: $(grep -m1 '^SUBLEVEL' ./common/Makefile)"
-          fi
 
       - name: 📥 Start build timer (构建计时开始)
         run: 

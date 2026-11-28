@@ -65,10 +65,10 @@ The source URL is routed by `os_patch_level`: `2026-11` pulls from this repo, ev
 **About `6.6.144`**: this is the current top of the `android15-6.6` branch (upstream Linux LTS is at 6.6.163, but AOSP only merges up to 144). The KMI is identical to 6.6.139, so vendor modules work unchanged. Differences:
 
 - No prebuilt source tarball; each build pulls ~238 MB directly from `android.googlesource.com` (1–2 min slower)
-- **Version string is disguised (since 2026-11-29)**: there is no matching official firmware, so to keep the reported version consistent with the official one, the build rewrites `SUBLEVEL` from `144` to `139` and `uname -r` reports
-  `6.6.139-android15-8-g5d4cdf2ffe45-ab16023396-4k`, identical to official 6.6.139. **The code is still 6.6.144** — the reported version must not be trusted.
-- To restore the real version: change the `6.6.144` branch of `DEFAULT_SUFFIX` back to `'-4k'` and delete the `SUBLEVEL` rewrite in the `Set Kernel name` step (see the comment block above that step)
-- `uname -v` is the build time; override with `custom_kernel_suffix` / `custom_kernel_time`
+- **Version string format (since 2026-11-29)**: there is no matching official firmware, so `CONFIG_LOCALVERSION` keeps the official long format and `uname -r` reports
+  `6.6.144-android15-8-g5d4cdf2ffe45-ab16023396-4k`. The `6.6.144` prefix is the real version; `g5d4cdf2ffe45` / `ab16023396` in the suffix are the commit and build ID of the official 6.6.139 build, not 144's.
+- History: earlier the same day `SUBLEVEL` was temporarily rewritten to 139 so the string matched official 139 exactly; it has been reverted to the real 144 prefix at the device owner's request (see the comment block above the `Set Kernel name` step)
+- `uname -v` contains only `SMP PREEMPT` with no build time (`KBUILD_BUILD_TIMESTAMP` is empty); override name/time with `custom_kernel_suffix` / `custom_kernel_time`
 - The signing skeleton still reuses `TB322_ZUXOS_2.5.10.018` (AVB params belong to the device, not the kernel version)
 
 ---
