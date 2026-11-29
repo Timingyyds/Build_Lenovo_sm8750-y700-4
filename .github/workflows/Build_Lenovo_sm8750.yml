@@ -185,8 +185,8 @@ jobs:
                 KERNEL_TIME='Wed Aug  5 22:41:46 UTC 2026'
                 ;;
               6.6.144)
-                # 无对应官核固件，留空 => 用构建当时的时间
-                KERNEL_TIME=''
+                # 无对应官核固件，沿用 6.6.139 官方构建时间，保持 uname -v 格式一致
+                KERNEL_TIME='Wed Aug  5 22:41:46 UTC 2026'
                 ;;
             esac
             echo "KERNEL_TIME=$KERNEL_TIME" >> $GITHUB_ENV
