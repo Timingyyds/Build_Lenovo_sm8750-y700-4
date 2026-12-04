@@ -626,9 +626,9 @@ jobs:
       - name: ⚙️ Set KSU (设置KSU内核源并对齐版本)
         run: |
           cd kernel_workspace
-          echo "正在配置 KSU（上游 BakaSU）..."
+          echo "正在配置 KSU（上游 SukiSU-Nova）..."
           # 上游已于 2026-06-06 (faac3098) 移除 KPM，本项目不再保留 KPM 支持。
-          curl -LSs "https://raw.githubusercontent.com/Baka-SU/BakaSU/refs/heads/main/kernel/setup.sh" | bash -s main
+          curl -LSs "https://raw.githubusercontent.com/SukiSU-Nova/SukiSU-Nova/refs/heads/main/kernel/setup.sh" | bash -s main
           cd ./KernelSU
           # 若已取到官方 CI 的 Manager 版本号，就把内核侧 KSU 源码对齐到该版本对应的提交，
           # 官方版本号 = 30000 + rev-count + 700，故目标提交在 rev-list --reverse 中排第 (VER-30700) 个
